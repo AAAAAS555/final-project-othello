@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>黑白棋期末專題 (Othello/Reversi)</title>
+    <!-- 引入 Tailwind CSS CDN 以實現快速、響應式的樣式 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 設定字體和顏色 -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'board-green': '#38a169',
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'Noto Sans TC', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* 自定義樣式來處理遊戲板格子的比例 */
+        .board-grid {
+            display: grid;
+            grid-template-columns: repeat(8, 1fr);
+            grid-template-rows: repeat(8, 1fr);
+            aspect-ratio: 1 / 1; /* 確保棋盤是正方形 */
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+
+        .cell {
+            position: relative;
+            cursor: pointer;
+            border: 1px solid rgba(0, 0, 0, 0.1);
+            transition: background-color 0.2s;
+        }
+
+        .cell:hover {
+            background-color: #48bb78; /* 滑鼠懸停時變亮 */
+        }
+
+        .piece {
+            width: 80%;
+            height: 80%;
+            border-radius: 50%;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
+            animation: popIn 0.3s ease-out;
+        }
+
+        .piece.black { background-color: #1a202c; }
+        .piece.white { background-color: #edf2f7; }
+
+        .hint {
+            width: 25%;
+            height: 25%;
+            background-color: rgba(255, 255, 255, 0.5); /* 提示點為半透明白 */
+            border-radius: 50%;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none; /* 讓點擊事件穿透到 cell */
+        }
+
+        @keyframes popIn {
+            from { transform: translate(-50%, -50%) scale(0.5); opacity: 0; }
+            to { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+        }
+
+        /* 響應式調整棋盤大小，在較大螢幕上限制最大寬度 */
+        .game-container {
+            max-width: 600px;
+            width: 90%;
+            margin: auto;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen p-4 font-sans flex flex-col items-center">
+
+    <div class="game-container w-full">
+        <h1 class="text-3xl font-extrabold text-gray-800 text-center mb-6">黑白棋 (Othello) 專題</h1>
+
+        <!-- 狀態與計分板 -->
+        <div class="flex justify-between items-center bg-white p-4 rounded-lg shadow-md mb-6">
+            <div id="black-score" class="text-lg font-semibold flex items-center">
+                <div class="w-4 h-4 rounded-full bg-gray-900 mr-2"></div> 黑棋: <span class="ml-1 text-xl font-bold">2</span>
+            </div>
+            <div id="status-message" class="text-xl font-bold text-center text-gray-700">
+                目前回合: <span id="current-player-display" class="text-gray-900">黑棋</span>
+            </div>
+            <div id="white-score" class="text-lg font-semibold flex items-center">
+                白棋: <span class="mr-1 text-xl font-bold">2</span> <div class="w-4 h-4 rounded-full bg-gray-200 border border-gray-400"></div>
+            </div>
+        </div>
+
+        <!-- 遊戲板容器 -->
+        <div id="board-container" class="board-grid bg-board-green rounded-xl overflow-hidden shadow-2xl">
+            <!-- 棋盤格子將由 JavaScript 渲染 -->
+        </div>
+
+        <!-- 錯誤或提示訊息區域 -->
+        <div id="message-box" class="mt-4 p-3 bg-red-100 text-red-700 rounded-lg hidden"></div>
+
+        <!-- 重啟按鈕 -->
+        <button id="restart-button" class="mt-8 w-full py-3 bg-indigo-600 text-white font-semibold rounded-lg shadow-lg hover:bg-indigo-700 transition duration-300">
+            重新開始遊戲
+        </button>
+    </div>
+
+    <script>
+        // 棋盤大小定義
+        const BOARD_SIZE = 8;
+        // 遊戲狀態代碼
+        const EMPTY = 0;
+        const BLACK = 1;
+        const WHITE = 2;
+
+        // 全局遊戲狀態
+        let board = [];
+        let currentPlayer = BLACK; // 1: 黑棋, 2: 白棋
+        let isGameRunning = true;
+
+        // DOM 元素
+        const boardContainer = document.getElementById('board-container');
+        const blackScoreDisplay = document.getElementById('black-score').querySelector('span');
+        const whiteScoreDisplay = document.getElementById('white-score').querySelector('span');
+        const currentPlayerDisplay = document.getElementById('current-player-display');
+        const messageBox = document.getElementById('message-box');
+        const restartButton = document.getElementById('restart-button');
+
+        // 八個方向的向量 (r, c)
+        const DIRECTIONS = [
+            [-1, 0], [1, 0], [0, -1], [0, 1],
+            [-1, -1], [-1, 1], [1, -1], [1, 1]
+        ];
+
+        /**
+         * 初始化遊戲狀態，建立棋盤並放置初始四顆棋子。
+         */
+        function initializeGame() {
+            board = Array(BOARD_SIZE).fill(0).map(() => Array(BOARD_SIZE).fill(EMPTY));
+            const mid = BOARD_SIZE / 2;
+
+            // 初始佈局
+            board[mid - 1][mid - 1] = WHITE;
+            board[mid - 1][mid] = BLACK;
+            board[mid][mid - 1] = BLACK;
+            board[mid][mid] = WHITE;
+
+            currentPlayer = BLACK;
+            isGameRunning = true;
+            messageBox.classList.add('hidden');
+            renderBoard();
+            updateScore();
+            updateStatusMessage();
+        }
+
+        /**
+         * 渲染棋盤 DOM，並添加點擊事件監聽器。
+         */
+        function renderBoard() {
+            boardContainer.innerHTML = ''; // 清空舊的棋盤
+            const validMoves = getValidMoves(currentPlayer);
+
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    const cell = document.createElement('div');
+                    cell.className = 'cell flex items-center justify-center';
+                    cell.dataset.row = r;
+                    cell.dataset.col = c;
+                    cell.onclick = () => handleCellClick(r, c);
+
+                    // 渲染棋子
+                    if (board[r][c] !== EMPTY) {
+                        const piece = document.createElement('div');
+                        piece.className = 'piece ' + (board[r][c] === BLACK ? 'black' : 'white');
+                        cell.appendChild(piece);
+                    }
+
+                    // 渲染合法移動提示
+                    if (validMoves.some(move => move.r === r && move.c === c)) {
+                        const hint = document.createElement('div');
+                        hint.className = 'hint';
+                        cell.appendChild(hint);
+                    }
+
+                    boardContainer.appendChild(cell);
+                }
+            }
+        }
+
+        /**
+         * 檢查給定的 (r, c) 位置是否是當前玩家的合法移動。
+         * @param {number} r 行索引
+         * @param {number} c 列索引
+         * @param {number} player 當前玩家 (BLACK 或 WHITE)
+         * @returns {Array} 能夠翻轉的棋子列表，如果不能翻轉任何棋子則返回空陣列。
+         */
+        function checkMove(r, c, player) {
+            if (board[r][c] !== EMPTY) return []; // 該位置必須是空的
+
+            const opponent = player === BLACK ? WHITE : BLACK;
+            let piecesToFlip = [];
+
+            for (const [dr, dc] of DIRECTIONS) {
+                let currentR = r + dr;
+                let currentC = c + dc;
+                let lineToFlip = [];
+
+                // 沿著一個方向檢查
+                while (currentR >= 0 && currentR < BOARD_SIZE && currentC >= 0 && currentC < BOARD_SIZE) {
+                    const cellValue = board[currentR][currentC];
+
+                    if (cellValue === opponent) {
+                        // 遇到對手的棋子，記錄下來
+                        lineToFlip.push({r: currentR, c: currentC});
+                    } else if (cellValue === player) {
+                        // 遇到自己的棋子，如果中間有對手棋子，則該方向合法
+                        if (lineToFlip.length > 0) {
+                            piecesToFlip = piecesToFlip.concat(lineToFlip);
+                        }
+                        break; // 找到夾子，跳出此方向
+                    } else if (cellValue === EMPTY) {
+                        // 遇到空位，此方向不合法
+                        break;
+                    }
+
+                    currentR += dr;
+                    currentC += dc;
+                }
+            }
+            return piecesToFlip;
+        }
+
+        /**
+         * 獲取當前玩家所有合法的移動位置。
+         * @param {number} player 當前玩家 (BLACK 或 WHITE)
+         * @returns {Array<Object>} 包含所有合法移動 {r, c} 的列表。
+         */
+        function getValidMoves(player) {
+            const validMoves = [];
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    if (board[r][c] === EMPTY) {
+                        const flipList = checkMove(r, c, player);
+                        if (flipList.length > 0) {
+                            validMoves.push({r, c});
+                        }
+                    }
+                }
+            }
+            return validMoves;
+        }
+
+        /**
+         * 執行下棋操作，並翻轉所有夾住的棋子。
+         * @param {number} r 行索引
+         * @param {number} c 列索引
+         * @param {number} player 當前玩家 (BLACK 或 WHITE)
+         */
+        function makeMove(r, c, player) {
+            const piecesToFlip = checkMove(r, c, player);
+
+            if (piecesToFlip.length === 0) {
+                showMessage("此位置不合法，請選擇一個可以翻轉棋子的位置。", 'red');
+                return false;
+            }
+
+            // 1. 放置新棋子
+            board[r][c] = player;
+
+            // 2. 翻轉棋子
+            piecesToFlip.forEach(p => {
+                board[p.r][p.c] = player;
+            });
+
+            // 3. 切換回合
+            switchPlayer();
+            return true;
+        }
+
+        /**
+         * 處理玩家點擊棋盤格子的事件。
+         */
+        function handleCellClick(r, c) {
+            if (!isGameRunning) return;
+
+            // 嘗試移動
+            const moveSuccessful = makeMove(r, c, currentPlayer);
+
+            if (moveSuccessful) {
+                renderBoard(); // 重新渲染棋盤
+                updateScore(); // 更新分數
+                checkGameStatus(); // 檢查遊戲狀態 (換人/結束)
+            }
+        }
+
+        /**
+         * 切換當前玩家並檢查跳過回合。
+         */
+        function switchPlayer() {
+            currentPlayer = currentPlayer === BLACK ? WHITE : BLACK;
+            updateStatusMessage();
+        }
+
+        /**
+         * 檢查遊戲是否結束或需要跳過回合。
+         */
+        function checkGameStatus() {
+            let blackHasMoves = getValidMoves(BLACK).length > 0;
+            let whiteHasMoves = getValidMoves(WHITE).length > 0;
+
+            if (blackHasMoves || whiteHasMoves) {
+                // 檢查當前玩家是否有合法移動
+                if (getValidMoves(currentPlayer).length === 0) {
+                    showMessage(`${currentPlayer === BLACK ? '黑棋' : '白棋'} 無合法移動，跳過回合!`, 'orange');
+                    switchPlayer(); // 切換到另一位玩家
+                    
+                    // 再次檢查新玩家是否有合法移動
+                    if (getValidMoves(currentPlayer).length === 0) {
+                        endGame(); // 如果連續跳過，則遊戲結束
+                    } else {
+                        renderBoard(); // 重新渲染以顯示新的合法提示點
+                    }
+                } else {
+                    // 正常回合，確保提示點已更新
+                    renderBoard();
+                }
+
+            } else {
+                endGame(); // 雙方都無合法移動，遊戲結束
+            }
+
+            // 檢查棋盤是否滿了
+            if (board.flat().every(cell => cell !== EMPTY)) {
+                 endGame();
+            }
+        }
+
+
+        /**
+         * 結束遊戲並顯示結果。
+         */
+        function endGame() {
+            isGameRunning = false;
+            const blackCount = board.flat().filter(p => p === BLACK).length;
+            const whiteCount = board.flat().filter(p => p === WHITE).length;
+            let winnerMessage = '';
+
+            if (blackCount > whiteCount) {
+                winnerMessage = `遊戲結束！黑棋 (${blackCount}) 獲勝！`;
+            } else if (whiteCount > blackCount) {
+                winnerMessage = `遊戲結束！白棋 (${whiteCount}) 獲勝！`;
+            } else {
+                winnerMessage = `遊戲結束！平手！ (${blackCount}:${whiteCount})`;
+            }
+
+            showMessage(winnerMessage, 'green');
+            currentPlayerDisplay.textContent = '結束';
+            renderBoard(); // 移除最後的合法移動提示
+        }
+
+        /**
+         * 更新分數顯示。
+         */
+        function updateScore() {
+            const blackCount = board.flat().filter(p => p === BLACK).length;
+            const whiteCount = board.flat().filter(p => p === WHITE).length;
+            blackScoreDisplay.textContent = blackCount;
+            whiteScoreDisplay.textContent = whiteCount;
+        }
+
+        /**
+         * 更新回合狀態文字。
+         */
+        function updateStatusMessage() {
+            const playerText = currentPlayer === BLACK ? '黑棋' : '白棋';
+            currentPlayerDisplay.textContent = playerText;
+            currentPlayerDisplay.className = 'font-extrabold ' + (currentPlayer === BLACK ? 'text-gray-900' : 'text-gray-600');
+        }
+
+        /**
+         * 顯示暫時性訊息。
+         * @param {string} msg 訊息內容
+         * @param {string} type 訊息類型 (red/orange/green)
+         */
+        function showMessage(msg, type) {
+            messageBox.textContent = msg;
+            messageBox.classList.remove('hidden', 'bg-red-100', 'bg-orange-100', 'bg-green-100', 'text-red-700', 'text-orange-700', 'text-green-700');
+            if (type === 'red') {
+                messageBox.classList.add('bg-red-100', 'text-red-700');
+            } else if (type === 'orange') {
+                messageBox.classList.add('bg-orange-100', 'text-orange-700');
+            } else if (type === 'green') {
+                messageBox.classList.add('bg-green-100', 'text-green-700');
+            }
+            setTimeout(() => {
+                messageBox.classList.add('hidden');
+            }, 3000);
+        }
+
+        // --- 初始化與事件監聽器 ---
+        
+        // 重新開始按鈕事件
+        restartButton.addEventListener('click', initializeGame);
+
+        // 頁面載入時初始化遊戲
+        window.onload = initializeGame;
+    </script>
+</body>
+</html>
